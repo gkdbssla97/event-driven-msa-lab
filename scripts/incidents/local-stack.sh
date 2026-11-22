@@ -74,11 +74,11 @@ start_infra() {
 create_readonly_user() {
   local container="$1" db="$2"
   docker exec "$container" mysql -uroot -proot -e "
-    CREATE USER IF NOT EXISTS '$INCIDENT_DB_USER'@'%' IDENTIFIED BY '$INCIDENT_DB_PASSWORD';
-    ALTER USER '$INCIDENT_DB_USER'@'%' IDENTIFIED BY '$INCIDENT_DB_PASSWORD';
-    GRANT SELECT ON \`$db\`.* TO '$INCIDENT_DB_USER'@'%';" 2>/dev/null \
+    CREATE USER IF NOT EXISTS '$DIAG_DB_USER'@'%' IDENTIFIED BY '$DIAG_DB_PASSWORD';
+    ALTER USER '$DIAG_DB_USER'@'%' IDENTIFIED BY '$DIAG_DB_PASSWORD';
+    GRANT SELECT ON \`$db\`.* TO '$DIAG_DB_USER'@'%';" 2>/dev/null \
     || { log "읽기 전용 계정 생성 실패: $container"; exit 1; }
-  log "읽기 전용 계정 $INCIDENT_DB_USER: $container/$db SELECT 권한"
+  log "읽기 전용 계정 $DIAG_DB_USER: $container/$db SELECT 권한"
 }
 
 start_service() {

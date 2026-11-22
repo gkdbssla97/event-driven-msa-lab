@@ -124,9 +124,11 @@ import json,sys
 jar,run_dir,user,pw=sys.argv[1:5]
 print(json.dumps({"mcpServers":{"incident":{"type":"stdio","command":"java",
   "args":["-Xmx128m","-XX:+UseSerialGC","-XX:TieredStopAtLevel=1","-jar",jar],
-  "env":{"INCIDENT_RUN_DIR":run_dir,"INCIDENT_DB_USER":user,"INCIDENT_DB_PASSWORD":pw,
-         "INCIDENT_MCP_LOG":run_dir+"/incident-mcp.log"}}}}))' \
-    "$MCP_JAR" "$RUN_DIR" "$INCIDENT_DB_USER" "$INCIDENT_DB_PASSWORD")"
+  "env":{"INCIDENT_RUN_DIR":run_dir,"DIAG_DB_USER":user,"DIAG_DB_PASSWORD":pw,
+         "DIAG_MCP_LOG":run_dir+"/incident-mcp.log"}}}}))' \
+    "$MCP_JAR" "$RUN_DIR" "$DIAG_DB_USER" "$DIAG_DB_PASSWORD")"
+  # claude -p 는 서버 기동이 실패해도 도구 없이 진행하므로(턴만 소모) 먼저 도구 목록을 확인한다.
+  python3 "$INCIDENT_DIR/mcp-check.py" "$mcp_config" incident || { log "MCP 서버 점검 실패. $RUN_DIR/incident-mcp.log 확인"; exit 2; }
   args+=(--tools "" --allowedTools "mcp__incident" --strict-mcp-config --mcp-config "$mcp_config")
 else
   args+=(--tools Bash --allowedTools "Bash($TOOL *)" --strict-mcp-config --mcp-config '{"mcpServers":{}}')
