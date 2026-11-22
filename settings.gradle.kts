@@ -7,4 +7,5 @@ include(
     "websocket-service",
     "inventory-service",
     "lock-lab",
+    "incident-mcp",
 )
