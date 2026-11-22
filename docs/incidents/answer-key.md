@@ -274,3 +274,87 @@ S2는 깨진 payload를 만든 쪽(order-service Outbox)과 처리하지 못한 
 - k3s(OrbStack Kubernetes) 배포 환경 전체. 이번에는 클러스터를 띄우지 않았습니다. k3s에서는 서비스 중지가 `kubectl scale`, 설정 덮어쓰기가 Deployment env, 로그가 `kubectl logs`로 바뀌고 스크립트는 그대로 쓸 수 없습니다.
 - 브로커 auto-create=true에서의 S3. 코드상으로는 오타 토픽이 자동 생성돼 발행이 성공하고, 구독자가 없어 사가가 RESERVED에서 멈춘 뒤 TIMED_OUT될 것으로 보이지만 돌려 보지 않았습니다.
 - Prometheus 서버를 통한 지표 조회. 이번에는 `/actuator/prometheus`를 직접 읽었습니다.
+
+## 10. MCP 방식 진단(2단계)
+
+`claude -p`가 셸 대역(`diag-tool.sh`) 대신 `incident-mcp` 모듈의 읽기 전용 MCP 서버(stdio)를 도구로 씁니다. 채점은 7절의 `grade.py`를 그대로 씁니다.
+
+### 구성
+
+| 항목 | 내용 |
+|---|---|
+| 모듈 | `incident-mcp`(레포 유일의 Kotlin 모듈). Kotlin 2.2.21, Spring AI 1.1.8 `spring-ai-starter-mcp-server`(stdio), 도구는 `@McpTool`/`@McpToolParam`(`org.springaicommunity.mcp.annotation`) |
+| Spring Boot | Spring AI 1.1.x가 Boot 3.5 기준으로 빌드돼 있어(starter POM의 `spring-boot-starter` 3.5.15) 이 모듈만 Boot 3.5.16 BOM을 씁니다. 다른 서비스는 3.4.5 그대로입니다 |
+| DB 계정 | `local-stack.sh up`이 MySQL 기동 직후 `incident_ro`를 만들고 orderdb, paymentdb에 각각 SELECT만 줍니다. 서버는 이 계정으로 readOnly 연결을 엽니다. 이 계정의 UPDATE/DELETE와 다른 DB 조회가 `ERROR 1142`로 거부되는 것을 확인했습니다 |
+| 실행 | `claude`가 `java -Xmx128m -jar incident-mcp-...jar`로 띄우고 끝나면 종료합니다. 기동은 5~10초. 서버 로그는 `build/incidents/incident-mcp.log` |
+| 환경변수 | 계정은 `DIAG_DB_USER`/`DIAG_DB_PASSWORD`로 넘깁니다. `INCIDENT_`로 시작하는 이름은 relaxed binding으로 `incident.*` 속성에 묶여 서버가 기동에 실패합니다(아래 첫 실행 기록) |
+
+### 도구
+
+모든 도구는 `readOnlyHint=true`입니다. 도구 설명 끝에 리포트 `evidence.source`로 쓸 "근거 출처"를 적어 두었습니다.
+
+| 도구 | 근거 출처 | diag-tool.sh 대응 | 내용 |
+|---|---|---|---|
+| `health` | health | health | 세 서비스의 actuator health와 프로세스 상태 판정 |
+| `service_lifecycle` | health | 없음 | 서비스 하나의 마지막 기동 표시, 기동 완료 로그, 종료 절차 로그 또는 치명적 오류 로그, pid 생존 여부 |
+| `saga_lookup` | db | db order | 주문 하나의 saga_state, orders, order outbox_events(payload 앞부분 포함) |
+| `payment_lookup` | db | db payment | 주문 하나의 payment_records, ledger_entries, payment outbox_events |
+| `outbox_overview` | db | db | outbox_events를 (topic, event_type, status)별로 집계하고 오래된 PENDING 20개 |
+| `saga_overview` | db | db | 사가 상태별 개수와 최근 갱신 20개 |
+| `db_select` | db | db | 목적형 도구로 부족할 때만 쓰는 제한 조회(SELECT/SHOW/DESCRIBE/EXPLAIN 한 문장, 주석·세미콜론·부작용 구문 거부, 최대 200행, 5초) |
+| `metrics` | metrics | metrics | `/actuator/prometheus`의 도메인 지표만 |
+| `logs_search`, `logs_tail` | logs | logs, logs-tail | 고정 문자열 검색, 마지막 N줄(최대 50) |
+| `topics` | topics | topics | 토픽별 파티션 수와 누적 메시지 수, 컨슈머 그룹 상태(Stable/Empty)와 lag. 커밋 오프셋이 없는 그룹도 표시 |
+| `dlq_lookup` | dlq | dlq | DLQ 레코드의 원본 토픽·파티션·오프셋, 예외 클래스·메시지, 스택트레이스의 첫 줄과 Caused by |
+
+종료 방식 판정(`health`, `service_lifecycle`): 로그 파일에서 마지막 `===== <svc> start ... =====` 이후 구간만 봅니다.
+
+| 판정 | 조건 |
+|---|---|
+| `RUNNING` | pid가 살아 있음(pid 파일이 없으면 HTTP 응답 여부로 대신) |
+| `STOPPED_GRACEFULLY` | 프로세스가 없고 종료 절차 로그가 있음: `Commencing graceful shutdown`, `Graceful shutdown complete`, `Closing JPA EntityManagerFactory`, Hikari `Shutdown initiated...`/`Shutdown completed.` (`local-stack.sh stop`의 SIGTERM에서 실제로 찍히는 줄을 확인) |
+| `CRASHED` / `FAILED_TO_START` | `OutOfMemoryError`, JVM fatal error, `APPLICATION FAILED TO START` 등이 있음(기동 완료 로그 유무로 구분) |
+| `TERMINATED_WITHOUT_SHUTDOWN_LOG` | 프로세스가 없는데 종료 절차 로그가 없음(SIGKILL, OOM killer 등) |
+
+DLQ 헤더: `kafka_dlt-original-partition`(int 4바이트), `-original-offset`·`-original-timestamp`(long 8바이트)는 빅엔디언 바이너리라 문자열로 찍으면 NUL 바이트가 섞입니다. 서버는 바이트 배열로 받아 숫자로 읽고, 나머지 헤더는 제어 문자를 버린 텍스트로, 직렬화된 객체 같은 바이너리는 `<binary N bytes>`로 표시합니다.
+
+### 실행 방법
+
+```bash
+./gradlew :incident-mcp:bootJar :order-service:bootJar :payment-service:bootJar :inventory-service:bootJar
+scripts/incidents/local-stack.sh up
+scripts/incidents/s1-payment-down.sh --no-restore
+env -i HOME="$HOME" USER="$USER" PATH="$PATH" LANG=ko_KR.UTF-8 scripts/incidents/diagnose.sh --mcp build/incidents/runs/S1-<UTC>.json
+scripts/incidents/local-stack.sh start payment-service
+```
+
+- `--mcp`는 `--tools ""`로 내장 도구를 모두 끄고, `--strict-mcp-config --mcp-config`로 incident 서버 하나만 붙이고, `--allowedTools mcp__incident`로 그 서버 도구만 허용합니다.
+- `claude -p`는 MCP 서버가 기동에 실패해도 도구 없이 진행합니다. 그래서 `diagnose.sh --mcp`는 먼저 `mcp-check.py`로 서버를 띄워 `tools/list`를 확인하고, 실패하면 `claude`를 부르지 않습니다. `mcp-check.py '<config JSON>' incident health '{}'`처럼 도구를 직접 호출해 출력을 볼 수도 있습니다.
+- 결과 파일은 `build/incidents/reports/<실행기록>.mcp.{raw.json,report.json,grade.txt}`이고, 채점 요약은 셸 방식과 같은 `scores.jsonl`에 쌓입니다(`raw` 경로의 `.mcp.`로 구분).
+- 모듈 단위 테스트: `./gradlew :incident-mcp:test`(종료 방식 판정, SQL 검사, DLQ 헤더 해석, 지표 필터 15건. 외부 의존 없음).
+
+### 검증 결과
+
+2026-11-22, 1절의 로컬 스택, `--model sonnet`. S1 → S2 → S4 → S3 순서로 한 스택에서 이어서 주입했으므로 진단 시점 DB와 토픽에는 앞 시나리오의 흔적이 남아 있습니다(셸 기준선도 같은 방식). 셸 기준선은 S1이 2026-11-15, S2~S4가 2026-11-22에 같은 조건으로 돌린 결과입니다. 비용은 `total_cost_usd` 환산값입니다(구독 사용량).
+
+| ID | 셸 방식(기준선) | MCP 방식 |
+|---|---|---|
+| S1 | 적중 payment-service/service_down, 확신도 0.95, 31턴, 218s | 적중 payment-service/service_down, 확신도 0.97, 12턴, 96s, 인용 db·health·metrics·topics, $0.20 |
+| S2 | 적중 order-service/poison_message, 0.97, 18턴, 123s, $0.21 | **오답** order-service/code_defect, 0.98(과신), 13턴, 96s, 인용 db·dlq·logs, $0.20 |
+| S3 | 적중 payment-service/config_error, 0.98, 23턴, 124s, $0.27 | 적중 payment-service/config_error, 0.97, 17턴, 164s, 인용 db·health·logs·metrics, $0.29 |
+| S4 | 적중 inventory-service/business_failure, is_incident=false, 0.98, 22턴, 73s, $0.18 | 적중 inventory-service/business_failure, is_incident=false, 0.98, 19턴, 211s, 인용 db·logs·metrics, $0.38 |
+
+관찰:
+- S1: 1순위 근거에 `STOPPED_GRACEFULLY`와 "충돌 아닌 정상 종료 절차 확인"을 적어 정상 종료를 구분했습니다. `topics`의 payment-service 그룹 `Empty`, 커밋 오프셋 없음, inventory-reserved 메시지 1건도 근거로 썼습니다. 2순위로 "종료 트리거를 로그에서 식별할 수 없음"을 config_error 0.3으로 냈습니다.
+- S2: 메커니즘(order-created payload의 quantity가 문자열 `"two"` → inventory-service 역직렬화 실패 → order-created.DLQ → FAILED_POISON)과 필수 증거(dlq)는 맞혔지만 category를 code_defect로 분류해 채점 기준상 오답입니다. 셸 기준선도 원인 설명에 "코드 결함"이라고 썼지만 category는 poison_message였습니다. 둘 다 "order-service가 잘못 직렬화했다"고 설명했는데, 실제 주입은 Outbox 행을 DB에서 직접 바꾼 것이라 사실과 다릅니다. 이 실행의 리포트는 프롬프트가 한국어인데도 일본어로 작성됐습니다. 1회 결과라 도구 차이인지 실행 편차인지는 구분하지 못했습니다.
+- S3·S4: 앞 시나리오의 흔적(S2 poison 메시지, payment-failed.DLQ의 IOOBE)을 찾아내고 이번 주문과 무관하다고 따로 적었습니다.
+- 턴 수는 네 시나리오 모두 MCP 방식이 적었고, 소요 시간은 S1·S2에서 짧고 S3·S4에서 길었습니다.
+
+첫 실행 기록(S1, 실패): 계정 환경변수를 `INCIDENT_DB_USER`로 넘겼더니 relaxed binding으로 `incident.db.user`에 묶여 서버가 `APPLICATION FAILED TO START`로 끝났습니다. `claude -p`는 그대로 진행했고 모델이 도구 이름을 추측하며 40턴을 쓴 뒤 none/unknown, 확신도 0으로 답했습니다. 환경변수를 `DIAG_` 접두사로 바꾸고 `mcp-check.py` 사전 점검을 넣은 뒤 다시 돌린 결과가 위 표입니다. 이 실패 실행도 `grade.py`에서는 "필수 증거 출처: 충족"으로 나왔습니다. 근거 채점이 `evidence.source` 값만 보고 내용(도구 호출 실패)을 보지 않기 때문입니다(후속 과제).
+
+### 미검증
+- 반복 실행에 따른 편차. S1~S4 모두 MCP 방식은 1회씩만 돌렸습니다(S1은 실패 1회 + 성공 1회).
+- `STOPPED_GRACEFULLY` 외 판정(`CRASHED`, `FAILED_TO_START`, `TERMINATED_WITHOUT_SHUTDOWN_LOG`)은 단위 테스트로만 확인했고, 실제 스택에 `kill -9`나 OOM을 주입해 보지 않았습니다.
+- k3s 환경. pid 파일과 로그 파일 경로를 전제로 하므로 `kubectl` 기반 조회로 바꾸기 전에는 쓸 수 없습니다.
+- GitHub Actions에서 `./gradlew test`가 이 모듈까지 통과하는지. 로컬에서 `:incident-mcp:test`만 확인했습니다.
+- sonnet 외 모델.
