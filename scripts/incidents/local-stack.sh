@@ -62,10 +62,23 @@ start_infra() {
   wait_for 90 "MySQL order 준비" sql_order "SELECT 1" >/dev/null
   wait_for 90 "MySQL payment 준비" sql_payment "SELECT 1" >/dev/null
   wait_for 90 "Kafka 준비" kafka kafka-topics.sh --list >/dev/null 2>&1
+  create_readonly_user mysql-order orderdb
+  create_readonly_user mysql-payment paymentdb
   # inventory-service 의 DefaultErrorHandler 는 payment-failed 처리 실패를 payment-failed.DLQ 로 보내지만
   # 이 토픽을 선언하는 NewTopic 빈이 없다. auto-create=false 에서는 DLQ 발행이 max.block.ms 후 실패하고
   # 레코드가 무한 재시도되어 파티션이 막힌다. k3s 기본(auto-create=true)과 같은 상태로 맞추려고 미리 만든다.
   kafka kafka-topics.sh --create --if-not-exists --topic payment-failed.DLQ --partitions 3 --replication-factor 1 >/dev/null
+}
+
+# 진단 도구(MCP 서버)용 계정. 해당 DB의 SELECT 권한만 준다. 이미 있으면 비밀번호와 권한만 다시 맞춘다.
+create_readonly_user() {
+  local container="$1" db="$2"
+  docker exec "$container" mysql -uroot -proot -e "
+    CREATE USER IF NOT EXISTS '$INCIDENT_DB_USER'@'%' IDENTIFIED BY '$INCIDENT_DB_PASSWORD';
+    ALTER USER '$INCIDENT_DB_USER'@'%' IDENTIFIED BY '$INCIDENT_DB_PASSWORD';
+    GRANT SELECT ON \`$db\`.* TO '$INCIDENT_DB_USER'@'%';" 2>/dev/null \
+    || { log "읽기 전용 계정 생성 실패: $container"; exit 1; }
+  log "읽기 전용 계정 $INCIDENT_DB_USER: $container/$db SELECT 권한"
 }
 
 start_service() {
