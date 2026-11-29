@@ -139,8 +139,9 @@ class LeaseLockTest {
     void 갱신하는_동안에는_TTL이_지나도_리스를_지킨다() throws Exception {
         Duration ttl = Duration.ofSeconds(1);
         try (Connection podA = viaBouncer(); Connection keeperConn = viaBouncer(); Connection podB = viaBouncer()) {
+            long sentAt = System.nanoTime();
             Lease a = LeaseLock.tryAcquire(podA, JOB, "pod-a", ttl).orElseThrow();
-            try (LeaseKeeper keeper = new LeaseKeeper(keeperConn, a, ttl, Duration.ofMillis(300))) {
+            try (LeaseKeeper keeper = new LeaseKeeper(keeperConn, a, ttl, Duration.ofMillis(300), sentAt)) {
                 for (int i = 0; i < 15; i++) { // 3초, TTL의 3배
                     sleep(200);
                     assertThat(keeper.isLost()).isFalse();
@@ -155,12 +156,12 @@ class LeaseLockTest {
     void 갱신이_계속_실패하면_DB_만료보다_먼저_스스로_멈춘다() throws Exception {
         Duration ttl = Duration.ofSeconds(2);
         try (Connection podA = viaBouncer(); Connection podB = viaBouncer()) {
+            long acquiredAt = System.nanoTime(); // 획득 요청을 보내기 직전
             Lease a = LeaseLock.tryAcquire(podA, JOB, "pod-a", ttl).orElseThrow();
-            long acquiredAt = System.nanoTime();
 
             Connection brokenConn = viaBouncer();
             brokenConn.close(); // 갱신용 연결이 끊긴 상황: 갱신은 매번 예외
-            try (LeaseKeeper keeper = new LeaseKeeper(brokenConn, a, ttl, Duration.ofMillis(500))) {
+            try (LeaseKeeper keeper = new LeaseKeeper(brokenConn, a, ttl, Duration.ofMillis(500), acquiredAt)) {
                 while (!keeper.isLost()) {
                     sleep(50);
                 }
