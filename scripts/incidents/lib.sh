@@ -19,6 +19,10 @@ ORDER_URL="${ORDER_URL:-http://localhost:8081}"
 PAYMENT_URL="${PAYMENT_URL:-http://localhost:8082}"
 INVENTORY_URL="${INVENTORY_URL:-http://localhost:8084}"
 
+# 진단용 SELECT 전용 DB 계정. local-stack.sh 가 MySQL 기동 시 만들고, MCP 서버(incident-mcp)가 이 계정으로 접속한다.
+DIAG_DB_USER="${DIAG_DB_USER:-incident_ro}"
+DIAG_DB_PASSWORD="${DIAG_DB_PASSWORD:-incident_ro_pass}"
+
 KAFKA_CONTAINER="${KAFKA_CONTAINER:-edml-kafka}"
 KAFKA_BIN="${KAFKA_BIN:-/opt/kafka/bin}"
 

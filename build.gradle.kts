@@ -4,6 +4,9 @@ import org.gradle.api.tasks.testing.Test
 plugins {
     id("org.springframework.boot") version "3.4.5" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
+    // incident-mcp 모듈에만 적용한다(나머지 모듈은 Java).
+    kotlin("jvm") version "2.2.21" apply false
+    kotlin("plugin.spring") version "2.2.21" apply false
 }
 
 group = "com.example.kafkatoy"

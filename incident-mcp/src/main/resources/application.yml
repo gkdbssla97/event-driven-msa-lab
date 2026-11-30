@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: incident-mcp
+  main:
+    # stdio 전송은 stdout 을 JSON-RPC 채널로 쓴다. 배너와 콘솔 로그가 섞이면 클라이언트가 파싱에 실패한다.
+    banner-mode: off
+    web-application-type: none
+  ai:
+    mcp:
+      server:
+        name: incident-mcp
+        version: 0.1.0
+        type: SYNC
+        stdio: true
+
+logging:
+  pattern:
+    console: ""
+  file:
+    name: ${DIAG_MCP_LOG:${java.io.tmpdir}/incident-mcp.log}
+  level:
+    org.apache.kafka: WARN
+    com.zaxxer.hikari: WARN
+
+incident:
+  run-dir: ${INCIDENT_RUN_DIR:build/incidents}
+  services:
+    order-service: ${ORDER_URL:http://localhost:8081}
+    payment-service: ${PAYMENT_URL:http://localhost:8082}
+    inventory-service: ${INVENTORY_URL:http://localhost:8084}
+  # SELECT 권한만 있는 전용 계정(local-stack.sh 가 MySQL 기동 시 만든다). 앱 계정은 쓰지 않는다.
+  # 환경변수 이름을 INCIDENT_ 로 시작하면 relaxed binding 으로 incident.* 속성(예: INCIDENT_DB_USER → incident.db.user)에
+  # 바로 묶여 db 맵 바인딩이 깨진다. 그래서 DIAG_ 접두사를 쓴다.
+  db:
+    order:
+      url: jdbc:mysql://${ORDER_DB_HOST:localhost}:${ORDER_DB_PORT:3306}/orderdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      username: ${DIAG_DB_USER:incident_ro}
+      password: ${DIAG_DB_PASSWORD:incident_ro_pass}
+    payment:
+      url: jdbc:mysql://${PAYMENT_DB_HOST:localhost}:${PAYMENT_DB_PORT:3307}/paymentdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      username: ${DIAG_DB_USER:incident_ro}
+      password: ${DIAG_DB_PASSWORD:incident_ro_pass}
+  kafka-bootstrap: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
