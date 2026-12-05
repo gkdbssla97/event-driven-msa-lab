@@ -1,0 +1,19 @@
+# ClickHouse를 처음 쓰는 사람을 위한 비교 실험: 같은 데이터를 PostgreSQL과 ClickHouse에 넣고 차이를 잰다.
+# 두 DB 모두 기본 설정에 가깝게 두고, 노트북(8GB)에서 돌 수 있게 메모리 상한만 둔다.
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    mem_limit: 1500m
+    volumes:
+      - ../config/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: lab
+      POSTGRES_DB: lab
+    mem_limit: 1500m
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "work_mem=64MB", "-c", "max_parallel_workers_per_gather=2"]
