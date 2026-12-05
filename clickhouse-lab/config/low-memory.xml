@@ -1,0 +1,15 @@
+<clickhouse>
+    <!-- 노트북용: 서버 메모리 상한과 캐시를 줄이고, 실험에 필요 없는 시스템 로그를 끈다 -->
+    <max_server_memory_usage>1000000000</max_server_memory_usage>
+    <mark_cache_size>67108864</mark_cache_size>
+    <uncompressed_cache_size>0</uncompressed_cache_size>
+    <logger><level>warning</level></logger>
+    <listen_host>0.0.0.0</listen_host>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <query_thread_log remove="1"/>
+    <latency_log remove="1"/>
+    <error_log remove="1"/>
+</clickhouse>
