@@ -1,0 +1,38 @@
+# ClickHouse 3샤드(샤드당 레플리카 1개) 실험 환경.
+# ch1에 내장 Keeper를 켜서 ON CLUSTER DDL만 쓴다(복제 테이블은 쓰지 않는다).
+# 노트북 메모리(8GB)를 고려해 노드마다 메모리 상한을 둔다.
+x-ch: &ch
+  image: clickhouse/clickhouse-server:25.8.33
+  environment:
+    # 실험용: default 사용자를 비밀번호 없이 다른 노드에서도 접속 가능하게 둔다(샤드 간 쿼리용)
+    CLICKHOUSE_SKIP_USER_SETUP: "1"
+  ulimits:
+    nofile: { soft: 262144, hard: 262144 }
+  mem_limit: 1200m
+
+services:
+  ch1:
+    <<: *ch
+    hostname: ch1
+    ports: ["127.0.0.1:8123:8123"]
+    volumes:
+      - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - ./config/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./config/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro
+      - ./config/macros-1.xml:/etc/clickhouse-server/config.d/macros.xml:ro
+  ch2:
+    <<: *ch
+    hostname: ch2
+    depends_on: [ch1]
+    volumes:
+      - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - ./config/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./config/macros-2.xml:/etc/clickhouse-server/config.d/macros.xml:ro
+  ch3:
+    <<: *ch
+    hostname: ch3
+    depends_on: [ch1]
+    volumes:
+      - ./config/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - ./config/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./config/macros-3.xml:/etc/clickhouse-server/config.d/macros.xml:ro
