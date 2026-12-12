@@ -173,7 +173,16 @@ ch_done=$(python3 -c "import time; print(round((time.time()-$s)*1000))")
 ch_seen_after=$(ch -q "SELECT count() FROM device_events WHERE state = 'maintenance'")
 parts_after=$(ch -q "SELECT groupArray(name) FROM system.parts WHERE database = currentDatabase() AND table = 'device_events' AND active")
 ch -q "SYSTEM FLUSH LOGS" >/dev/null
-mut=$(ch --format TSV -q "SELECT sum(rows), formatReadableSize(sum(size_in_bytes)) FROM system.part_log WHERE database = currentDatabase() AND table = 'device_events' AND event_type = 'MutatePart' AND event_time >= now() - 60")
+# 이 UPDATE가 만든 part만 본다. part 이름의 마지막 번호가 mutation 버전이다(4번의 정리용 DELETE도 mutation이라 섞이면 안 된다).
+# size_in_bytes는 part 전체 크기라, 옛 part와 공유하는 파일까지 포함한다. 실제로 쓴 양은 ProfileEvents로 잰다.
+mut_ver=$(ch -q "SELECT max(toUInt64(extract(mutation_id, '[0-9]+'))) FROM system.mutations WHERE database = currentDatabase() AND table = 'device_events' AND command LIKE '%UPDATE state%'")
+mut_written=$(ch -q "SELECT formatReadableSize(sum(ProfileEvents['WriteBufferFromFileDescriptorWriteBytes'])) FROM system.part_log WHERE database = currentDatabase() AND table = 'device_events' AND event_type = 'MutatePart' AND part_name LIKE '%\\_${mut_ver}'")
+# 가장 큰 part의 컬럼 파일 중 링크 수가 1이면 새로 쓴 파일, 2 이상이면 옛 part와 공유(하드 링크)하는 파일
+big_path=$(ch -q "SELECT path FROM system.parts WHERE database = currentDatabase() AND table = 'device_events' AND active ORDER BY rows DESC LIMIT 1")
+big_rows=$(ch -q "SELECT max(rows) FROM system.parts WHERE database = currentDatabase() AND table = 'device_events' AND active")
+links=$(docker compose exec -T clickhouse sh -c "cd $big_path && stat -c '%h %n' *.bin" | grep -v '\.dict\.')
+cols_new=$(echo "$links" | awk '$1 == 1 {sub(/\.bin$/, "", $2); print $2}' | paste -sd, -)
+cols_shared=$(echo "$links" | awk '$1 > 1' | wc -l | tr -d ' ')
 cat >> "$OUT" <<EOF
 
 ## 6. 장치 하나의 상태를 UPDATE
@@ -184,7 +193,8 @@ cat >> "$OUT" <<EOF
 | ClickHouse \`ALTER TABLE ... UPDATE\` 반환 | ${ch_return}ms 만에 반환. 그 순간 조회하면 변경된 행 ${ch_seen_now}개 |
 | ClickHouse mutation 완료 | ${ch_done}ms 뒤. 변경된 행 ${ch_seen_after}개 |
 | ClickHouse part 이름 | 전: \`$parts_before\` → 후: \`$parts_after\` |
-| ClickHouse mutation이 새로 쓴 part | $(echo "$mut" | awk -F'\t' '{print $1"행, "$2}') |
+| ClickHouse가 새로 쓴 컬럼 | \`$cols_new\` 하나의 값 ${big_rows}개 전부. 실제로 쓴 양 $mut_written |
+| ClickHouse가 다시 쓰지 않은 컬럼 | 나머지 ${cols_shared}개. 옛 part의 파일을 하드 링크로 공유 |
 EOF
 
 echo "결과: $OUT"

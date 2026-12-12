@@ -71,4 +71,7 @@ ClickHouse는 백그라운드 머지를 잠시 멈추고 part 수를 셌다(머�
 | ClickHouse `ALTER TABLE ... UPDATE` 반환 | 153ms 만에 반환. 그 순간 조회하면 변경된 행 84개 |
 | ClickHouse mutation 완료 | 412ms 뒤. 변경된 행 84개 |
 | ClickHouse part 이름 | 전: `['all_1_5_1_7','all_6_6_0_7']` → 후: `['all_1_5_1_8','all_6_6_0_8']` |
-| ClickHouse mutation이 새로 쓴 part | 5000001행, 43.57 MiB |
+| ClickHouse가 새로 쓴 컬럼 | `state` 하나의 값 5000000개 전부. 실제로 쓴 양 114.83 KiB |
+| ClickHouse가 다시 쓰지 않은 컬럼 | 나머지 10개. 옛 part의 파일을 하드 링크로 공유 |
+
+> 2026-12-12 정정: 마지막 두 줄은 다시 측정한 값이다. 처음에는 "part 전체 43.57 MiB를 다시 썼다"고 적었는데 틀렸다. `system.part_log`의 `size_in_bytes`는 쓴 양이 아니라 part 전체 크기이고, 4번의 정리용 DELETE가 만든 part까지 더해져 있었다.

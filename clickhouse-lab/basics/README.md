@@ -9,7 +9,7 @@ ClickHouse를 처음 쓰는 사람을 위한 비교 실험입니다. 같은 장�
 | 3 | INSERT | 한 행씩 1,000번이면 ClickHouse에 part 1,000개. 1,000행 한 번이면 1개 |
 | 4 | 같은 기본 키 두 번 | PostgreSQL 거부 / ClickHouse 둘 다 저장 |
 | 5 | 키로 한 건 찾기 | PostgreSQL 0.1ms, 56KiB / ClickHouse 2ms, 8,192행 |
-| 6 | 장치 하나 UPDATE | ClickHouse는 84행을 바꾸려고 part 전체(500만 행, 43MiB)를 다시 씀 |
+| 6 | 장치 하나 UPDATE | ClickHouse는 84행을 바꾸려고 `state` 컬럼의 값 500만 개(압축 후 115KiB)를 다시 씀. 나머지 컬럼 파일은 공유 |
 
 ```bash
 cd clickhouse-lab/basics
