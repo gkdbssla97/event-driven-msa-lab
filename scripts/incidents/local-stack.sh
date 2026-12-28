@@ -118,7 +118,7 @@ case "${1:-}" in
     ;;
   down)
     for s in "${SERVICES[@]}"; do stop_service "$s"; done
-    docker rm -f "$KAFKA_CONTAINER" edml-redis >/dev/null 2>&1 || true
+    docker rm -fv "$KAFKA_CONTAINER" edml-redis >/dev/null 2>&1 || true
     (cd "$REPO_ROOT" && docker compose rm -sf mysql-order mysql-payment >/dev/null)
     log "정리 완료(MySQL 볼륨은 유지)"
     ;;
