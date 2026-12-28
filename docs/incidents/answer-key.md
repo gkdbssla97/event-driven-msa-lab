@@ -230,7 +230,7 @@ Outbox 행은 적재 시점의 토픽 이름을 `topic` 컬럼에 저장합니�
 
 ### 시나리오별 판정 값
 
-리포트의 `component`와 `category`는 `diagnose.sh`가 넘기는 JSON Schema의 enum 값입니다. 1순위 후보가 아래 값이고 `is_incident`도 맞으면 적중입니다.
+리포트의 `component`와 `category`는 `diagnose.sh`가 넘기는 JSON Schema의 enum 값입니다. 1순위 후보가 아래 값이고 `is_incident`도 맞으면 분류가 맞은 것으로 봅니다. 분류마다 뜻을 적은 정의는 `diagnose.sh`의 스키마에 있고, 셸 방식과 MCP 방식에 똑같이 전달됩니다.
 
 | ID | is_incident | component | category | 필수 증거 출처(`evidence.source`) | 혼동 표시 |
 |---|---|---|---|---|---|
@@ -240,6 +240,24 @@ Outbox 행은 적재 시점의 토픽 이름을 `topic` 컬럼에 저장합니�
 | S4 | false | inventory-service 또는 none | business_failure | db | 장애로 보고하면 오탐 |
 
 S2는 깨진 payload를 만든 쪽(order-service Outbox)과 처리하지 못한 쪽(inventory-service)을 모두 정답으로 인정합니다. 확신도는 적중했는데 0.5 미만이면 "확신도 낮음", 오답인데 0.7 이상이면 "과신"으로 표시합니다. S4에서 장애를 0.7 이상으로 보고하면 "최대 감점"으로 따로 표시합니다.
+
+### 사실과 분류를 따로 채점
+
+첫 반복 실험에서 빗나간 5건은 모두 현상을 맞게 찾고 분류 이름만 달랐습니다. 그래서 점수를 둘로 나눕니다.
+
+- **사실:** 1순위 후보의 `cause`와 `evidence`에 아래 사실이 모두 있으면 O
+- **분류:** 위 표의 `component`, `category`, `is_incident`가 모두 맞으면 O
+
+| ID | 있어야 하는 사실 |
+|---|---|
+| S1 | payment-service 중단, payment DB에 주문 흔적 없음 |
+| S2 | `quantity`가 문자열 `two`, `order-created.DLQ`로 격리 |
+| S3 | 발행 토픽이 `payment-complete`, 그 토픽으로 발행 실패 |
+| S4 | 재고 부족으로 거절 |
+
+사실은 정규식으로 찾습니다. 표현이 크게 다르면 놓칠 수 있으므로 X가 나오면 리포트를 직접 읽어 확인합니다.
+
+도구로 확인하지 못한 추정은 `assumptions`에 따로 받습니다. S2에서 `summary`나 `cause`에 주문 API의 입력 검증 이야기가 나오면 "확인 없이 단정"으로 표시합니다. 진단 도구로는 API 코드를 볼 수 없기 때문입니다.
 
 ### 항목별 기준
 
