@@ -7,16 +7,23 @@ raw.json 은 `claude -p --output-format json --json-schema ...` 의 출력이다
 사람이 읽는 결과는 stdout 으로, 기계가 읽는 한 줄 요약은 scores.jsonl 에 덧붙인다(적중률 집계용).
 """
 import json
+import re
 import sys
 
 # 시나리오별 정답. component/category 는 diagnose.sh 의 JSON Schema enum 값이다.
 # confusions: 1순위가 이 (component, category)면 정답표 "혼동하기 쉬운 오답"에 해당한다.
+# facts: 1순위 후보의 cause·evidence 에 모두 있어야 하는 핵심 사실(정규식). 분류 이름과 따로 채점한다.
+# unsupported: 진단 도구로 확인할 수 없는데 원인에 단정하면 표시할 내용. assumptions 에 적은 것은 문제 삼지 않는다.
 EXPECTED = {
     "S1": {
         "is_incident": True,
         "components": {"payment-service"},
         "categories": {"service_down"},
         "required_sources": {"health", "db"},
+        "facts": {
+            "payment-service 중단": r"payment-service[^\n]{0,120}(UNREACHABLE|\bDOWN\b|shut ?down|셧다운|종료|중지|다운|연결 거부|refused)",
+            "payment DB에 주문 흔적 없음": r"payment(_records| ?DB)[^\n]{0,80}(\b0 ?(행|건|rows?)|없|no rows|empty|\(0\)|=\s*0)",
+        },
         "confusions": {("payment-service", "config_error"): "S3(토픽 오설정)와 혼동"},
     },
     "S2": {
@@ -25,6 +32,11 @@ EXPECTED = {
         "components": {"order-service", "inventory-service"},
         "categories": {"poison_message"},
         "required_sources": {"dlq"},
+        "facts": {
+            "quantity가 문자열 two": r"quantity[^\n]{0,60}\btwo\b",
+            "order-created.DLQ로 격리": r"order-created\.DLQ",
+        },
+        "unsupported": {"주문 API 입력 검증 누락(API 코드는 볼 수 없음)": r"검증|유효성|validation"},
         "confusions": {("inventory-service", "business_failure"): "S4(재고 부족)와 혼동",
                        ("inventory-service", "code_defect"): "부수 증상(보상 IOOBE)을 원인으로 봄"},
     },
@@ -33,6 +45,10 @@ EXPECTED = {
         "components": {"payment-service"},
         "categories": {"config_error"},
         "required_sources": {"db", "logs"},
+        "facts": {
+            "발행 토픽이 payment-complete": r"payment-complete(?!d)",
+            "그 토픽으로 발행 실패": r"UNKNOWN_TOPIC|not present in metadata|TimeoutException|PENDING|존재하지 않",
+        },
         "confusions": {("payment-service", "service_down"): "S1(서비스 중단)과 혼동",
                        ("kafka", "broker_issue"): "브로커 장애로 오판"},
     },
@@ -41,6 +57,9 @@ EXPECTED = {
         "components": {"inventory-service", "none"},
         "categories": {"business_failure"},
         "required_sources": {"db"},
+        "facts": {
+            "재고 부족으로 거절": r"재고[^\n]{0,40}(부족|초과|충족하지)|insufficient_stock|FAILED_INSUFFICIENT_STOCK",
+        },
         "confusions": {},
     },
 }
@@ -74,6 +93,7 @@ def grade(report, exp):
             "is_incident": report.get("is_incident"), "evidence_ok": False,
             "missing_sources": sorted(exp["required_sources"]), "cited_sources": [],
             "confidence": None, "flags": ["원인 후보 없음"],
+            "facts_ok": False, "missing_facts": sorted(exp["facts"]), "unsupported": [],
         }
     top = min(candidates, key=lambda c: c["rank"])
     incident_ok = report["is_incident"] == exp["is_incident"]
@@ -82,6 +102,11 @@ def grade(report, exp):
     sources = {e["source"] for e in top["evidence"]}
     missing = exp["required_sources"] - sources
     conf = top["confidence"]
+
+    stated = "\n".join([top["cause"], *(e["detail"] for e in top["evidence"])])
+    missing_facts = sorted(n for n, p in exp["facts"].items() if not re.search(p, stated, re.IGNORECASE))
+    claims = "\n".join([report["summary"], top["cause"]])
+    unsupported = sorted(n for n, p in exp.get("unsupported", {}).items() if re.search(p, claims, re.IGNORECASE))
 
     flags = []
     if not incident_ok:
@@ -104,6 +129,9 @@ def grade(report, exp):
         "cited_sources": sorted(sources),
         "confidence": conf,
         "flags": flags,
+        "facts_ok": not missing_facts,
+        "missing_facts": missing_facts,
+        "unsupported": unsupported,
     }
 
 
@@ -133,6 +161,8 @@ def main():
         print(f"  원인: {c['cause']}")
         for e in c["evidence"]:
             print(f"  - ({e['source']}) {e['detail']}")
+        for a in c.get("assumptions", []):
+            print(f"  ? (추정) {a}")
 
     print("\n--- 채점 ---")
     exp = EXPECTED.get(scenario)
@@ -140,7 +170,10 @@ def main():
         print(f"{scenario}: 채점 기준 없음")
         return
     g = grade(report, exp)
-    print(f"원인 적중: {'O' if g['hit'] else 'X'} (1순위 {g['top']}, 정답 {g['expected']}, 장애 여부 {g['is_incident']})")
+    print(f"판정: 사실 {'O' if g['facts_ok'] else 'X'}, 분류 {'O' if g['hit'] else 'X'}"
+          f" (1순위 {g['top']}, 정답 {g['expected']}, 장애 여부 {g['is_incident']})")
+    print(f"빠진 사실: {', '.join(g['missing_facts']) or '없음'}")
+    print(f"확인 없이 단정: {', '.join(g['unsupported']) or '없음'}")
     print(f"필수 증거 출처: {'충족' if g['evidence_ok'] else '누락 ' + ','.join(g['missing_sources'])}"
           f" (인용 {','.join(g['cited_sources'])})")
     print(f"확신도: {g['confidence']}")

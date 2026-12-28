@@ -86,6 +86,42 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(g["flags"], ["원인 후보 없음"])
 
 
+class FactsTest(unittest.TestCase):
+    """분류 이름과 별개로 핵심 사실을 찾았는지 채점한다."""
+
+    def s2(self, category, cause, summary="요약", assumptions=()):
+        r = report("order-service", category, sources=("dlq",))
+        top = r["candidates"][1]
+        r["summary"], top["cause"], top["assumptions"] = summary, cause, list(assumptions)
+        return grade(r, EXPECTED["S2"])
+
+    def test_분류가_틀려도_사실은_따로_인정(self):
+        g = self.s2("code_defect", 'quantity가 문자열 "two"라 역직렬화 실패, order-created.DLQ로 이동')
+        self.assertFalse(g["hit"])
+        self.assertTrue(g["facts_ok"])
+
+    def test_분류만_맞고_사실이_없으면_빠진_사실을_남긴다(self):
+        g = self.s2("poison_message", "메시지 문제로 order-created.DLQ로 이동")
+        self.assertTrue(g["hit"])
+        self.assertEqual(g["missing_facts"], ["quantity가 문자열 two"])
+
+    def test_낮은_순위_후보의_사실은_세지_않는다(self):
+        r = report("payment-service", "config_error", sources=("db", "logs"))
+        r["candidates"][0]["cause"] = "토픽 payment-complete 가 없어 PENDING"
+        self.assertFalse(grade(r, EXPECTED["S3"])["facts_ok"])
+
+    def test_S3_올바른_토픽_이름은_사실로_세지_않는다(self):
+        r = report("payment-service", "config_error", sources=("db", "logs"))
+        r["candidates"][1]["cause"] = "payment-completed 발행이 PENDING"
+        self.assertEqual(grade(r, EXPECTED["S3"])["missing_facts"], ["발행 토픽이 payment-complete"])
+
+    def test_확인_없이_단정하면_표시하고_추정으로_적으면_표시하지_않는다(self):
+        claim = "주문 API에 입력 검증이 없다"
+        self.assertTrue(self.s2("poison_message", claim)["unsupported"])
+        self.assertTrue(self.s2("poison_message", "-", summary=claim)["unsupported"])
+        self.assertEqual(self.s2("poison_message", "-", assumptions=[claim])["unsupported"], [])
+
+
 class LoadReportTest(unittest.TestCase):
 
     def test_구조화_출력을_우선한다(self):

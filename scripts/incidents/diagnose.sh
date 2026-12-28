@@ -56,13 +56,14 @@ SCHEMA='{
       "type": "array", "minItems": 1, "maxItems": 3,
       "items": {
         "type": "object",
-        "required": ["rank", "component", "category", "cause", "confidence", "evidence"],
+        "required": ["rank", "component", "category", "cause", "confidence", "evidence", "assumptions"],
         "additionalProperties": false,
         "properties": {
           "rank": {"type": "integer", "minimum": 1},
-          "component": {"enum": ["order-service", "inventory-service", "payment-service", "kafka", "mysql", "redis", "none"]},
-          "category": {"enum": ["service_down", "poison_message", "config_error", "broker_issue", "resource_exhaustion", "code_defect", "business_failure", "unknown"]},
-          "cause": {"type": "string"},
+          "component": {"description": "원인이 있는 곳. kafka는 브로커 자체의 문제일 때만 쓴다. 메시지 내용의 문제면 그 메시지를 만들거나 처리한 서비스를 고른다.", "enum": ["order-service", "inventory-service", "payment-service", "kafka", "mysql", "redis", "none"]},
+          "category": {"description": "service_down: 프로세스가 내려갔거나 응답하지 않는다. poison_message: 특정 메시지의 내용이나 형식 때문에 재시도해도 처리할 수 없다. 메시지를 만든 쪽의 결함이 의심돼도 이 분류를 쓴다. config_error: 환경변수나 설정 파일로 정하는 값이 잘못됐다. 코드에 고정된 값인지 확인하지 못했을 때도 이 분류를 쓴다. broker_issue: Kafka 브로커 자체의 장애다. resource_exhaustion: 메모리, 디스크, 커넥션 같은 시스템 자원이 부족하다. code_defect: 위 분류에 해당하지 않고, 서비스 로직의 버그를 스택트레이스 등으로 확인했다. business_failure: 시스템은 설계대로 동작했고 업무 규칙에 따라 거절됐다. unknown: 근거가 부족하다.", "enum": ["service_down", "poison_message", "config_error", "broker_issue", "resource_exhaustion", "code_defect", "business_failure", "unknown"]},
+          "cause": {"type": "string", "description": "도구로 확인한 사실만으로 쓴 원인"},
+          "assumptions": {"type": "array", "items": {"type": "string"}, "description": "도구로 확인하지 못한 추정. 없으면 빈 배열"},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1},
           "evidence": {
             "type": "array", "minItems": 1,
@@ -108,7 +109,8 @@ $injected_at(UTC) 무렵 접수된 주문이 정상 처리되지 않았다는 �
 - 추측이 아니라 도구로 직접 확인한 사실을 근거로 원인 후보를 최대 3개, 가능성 높은 순으로 내세요.
 - 결과로 나타난 현상(예: 타임아웃 처리, 주문 취소)과 그 원인을 구분하세요.
 - 장애가 아니라 정상적인 비즈니스 실패라고 판단되면 is_incident=false로 답하세요.
-- evidence.detail에는 확인한 값(상태, 행, 지표 값, 로그 문구)을 구체적으로 적으세요."
+- evidence.detail에는 확인한 값(상태, 행, 지표 값, 로그 문구)을 구체적으로 적으세요.
+- 도구로 확인하지 못한 추정은 summary와 cause에 쓰지 말고 assumptions에만 적으세요."
 
 section "진단 실행($MODE): $name (주문 ${order_ids})"
 workdir="$(mktemp -d)"
