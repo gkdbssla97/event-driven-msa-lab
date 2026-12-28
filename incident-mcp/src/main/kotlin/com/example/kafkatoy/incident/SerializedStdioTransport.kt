@@ -43,7 +43,12 @@ class SerializedStdioTransport(
 
         override fun protocolVersions(): List<String> = delegate.protocolVersions()
 
-        override fun close() = delegate.close()
+        override fun closeGracefully(): Mono<Void> = delegate.closeGracefully().doFinally { sender.dispose() }
+
+        override fun close() {
+            delegate.close()
+            sender.dispose()
+        }
     }
 }
 
